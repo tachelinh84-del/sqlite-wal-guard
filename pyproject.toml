@@ -4,27 +4,41 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sqlite-wal-guard"
-version = "0.1.0"
-description = "Zero-dependency concurrent SQLite WAL connection manager, jittered busy-retry decorator, online snapshot backup, and integrity checker for Python."
+version = "0.2.0"
+description = "Zero-dependency concurrent SQLite WAL connection manager, asyncio adapter, jittered busy-retry, online snapshot backup, and CLI diagnostics for Python."
 readme = "README.md"
 license = { text = "MIT" }
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 authors = [
   { name = "Ta Che Linh" }
 ]
-keywords = ["sqlite", "sqlite3", "wal", "concurrency", "backup", "resilience"]
+keywords = ["sqlite", "sqlite3", "wal", "asyncio", "concurrency", "backup", "cli"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
   "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
-  "Programming Language :: Python :: 3.9",
   "Programming Language :: Python :: 3.10",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
   "Topic :: Database",
   "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
 ]
+
+[project.scripts]
+sqlite-wal-guard = "sqlite_wal_guard.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/tachelinh84-del/sqlite-wal-guard"
+Repository = "https://github.com/tachelinh84-del/sqlite-wal-guard"
+Issues = "https://github.com/tachelinh84-del/sqlite-wal-guard/issues"
+Changelog = "https://github.com/tachelinh84-del/sqlite-wal-guard/blob/main/CHANGELOG.md"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+sqlite_wal_guard = ["py.typed"]
