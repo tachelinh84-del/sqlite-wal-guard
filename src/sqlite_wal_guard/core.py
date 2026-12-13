@@ -118,7 +118,11 @@ class WalDatabase:
                 isolation_level=None,
             )
         conn.row_factory = sqlite3.Row
-        self._apply_pragmas(conn, readonly=readonly)
+        try:
+            self._apply_pragmas(conn, readonly=readonly)
+        except BaseException:
+            conn.close()
+            raise
         return conn
 
     def _apply_pragmas(self, conn: sqlite3.Connection, *, readonly: bool) -> None:
@@ -128,17 +132,29 @@ class WalDatabase:
             f"PRAGMA foreign_keys = {'ON' if self.config.foreign_keys else 'OFF'};"
         )
         if not readonly:
-            mode_row = conn.execute("PRAGMA journal_mode = WAL;").fetchone()
-            if mode_row is None or str(mode_row[0]).lower() != "wal":
-                raise sqlite3.OperationalError(
-                    f"Failed to enable WAL journal_mode on {self.db_path}"
-                )
+            self._ensure_wal(conn)
             conn.execute(f"PRAGMA synchronous = {self.config.synchronous.upper()};")
             conn.execute(
                 f"PRAGMA wal_autocheckpoint = {int(self.config.wal_autocheckpoint)};"
             )
             conn.execute(
                 f"PRAGMA journal_size_limit = {int(self.config.journal_size_limit_bytes)};"
+            )
+
+    @retry_on_locked(max_attempts=12, base_delay_s=0.01, max_delay_s=0.25)
+    def _ensure_wal(self, conn: sqlite3.Connection) -> None:
+        """Switch to WAL only when needed, retrying the switch under lock contention.
+
+        SQLite can reject a journal-mode change with SQLITE_BUSY without consulting
+        busy_timeout when several connections open a brand-new database at once.
+        """
+        current = conn.execute("PRAGMA journal_mode;").fetchone()
+        if current is not None and str(current[0]).lower() == "wal":
+            return
+        mode_row = conn.execute("PRAGMA journal_mode = WAL;").fetchone()
+        if mode_row is None or str(mode_row[0]).lower() != "wal":
+            raise sqlite3.OperationalError(
+                f"Failed to enable WAL journal_mode on {self.db_path}"
             )
 
     @contextmanager
