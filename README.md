@@ -86,6 +86,27 @@ async def main() -> None:
 asyncio.run(main())
 ```
 
+## Schema Migrations (`SchemaMigrator`)
+
+Forward-only migrations applied in version order. Each migration runs inside its own `BEGIN IMMEDIATE` transaction, so a failing migration rolls back completely, and concurrent app instances starting at the same time apply each version exactly once. Applied migrations are checksummed; editing one after it ships raises `MigrationError`.
+
+```python
+from sqlite_wal_guard import Migration, SchemaMigrator, WalDatabase
+
+db = WalDatabase("state/app.sqlite3")
+migrator = SchemaMigrator(
+    db,
+    [
+        Migration(1, "create_users", "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);"),
+        Migration(2, "add_display_name", "ALTER TABLE users ADD COLUMN display_name TEXT;"),
+    ],
+)
+applied = migrator.migrate()
+print([m.name for m in applied], migrator.current_version())
+```
+
+Or keep migrations as files (`migrations/0001_create_users.sql`, `migrations/0002_add_display_name.sql`) and load them with `SchemaMigrator.from_directory(db, "migrations")`.
+
 ## CLI Diagnostics (`sqlite-wal-guard`)
 
 Inspect WAL file growth, verify B-tree and foreign-key integrity, trigger checkpoints, or capture online backups from cron jobs and healthcheck scripts:
@@ -102,6 +123,10 @@ sqlite-wal-guard checkpoint state/worker.sqlite3 --mode TRUNCATE --json
 
 # Take an atomic online backup while the application is running
 sqlite-wal-guard backup state/worker.sqlite3 backups/nightly.sqlite3 --json
+
+# Preview, then apply NNNN_name.sql migrations (creates the database if missing)
+sqlite-wal-guard migrate state/worker.sqlite3 migrations/ --dry-run --json
+sqlite-wal-guard migrate state/worker.sqlite3 migrations/ --json
 ```
 
 ## Running Tests
