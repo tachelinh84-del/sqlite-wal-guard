@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Optional, Sequence
 
 from .core import WalDatabase
+from .migrations import MigrationError, SchemaMigrator
 
 
 def _file_size_or_zero(path: Path) -> int:
@@ -59,6 +60,16 @@ def build_parser() -> argparse.ArgumentParser:
     p_backup.add_argument("--pages", type=int, default=250, help="Pages copied per step (default: 250).")
     p_backup.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
+    p_migrate = sub.add_parser(
+        "migrate",
+        help="Apply ordered NNNN_name.sql migrations inside BEGIN IMMEDIATE transactions.",
+    )
+    p_migrate.add_argument("db_path", help="Path to the SQLite database file (created if missing).")
+    p_migrate.add_argument("migrations_dir", help="Directory containing NNNN_name.sql files.")
+    p_migrate.add_argument("--target", type=int, default=None, help="Highest version to apply.")
+    p_migrate.add_argument("--dry-run", action="store_true", help="List pending migrations without applying them.")
+    p_migrate.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
     return parser
 
 
@@ -67,12 +78,37 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     db_file = Path(args.db_path)
 
-    if not db_file.exists():
+    if args.command != "migrate" and not db_file.exists():
         err = {"ok": False, "error": f"Database file not found: {db_file}"}
         _emit(err, as_json=getattr(args, "as_json", False))
         return 2
 
     db = WalDatabase(db_file)
+
+    if args.command == "migrate":
+        try:
+            migrator = SchemaMigrator.from_directory(db, args.migrations_dir)
+            if args.dry_run:
+                pending = migrator.pending(args.target)
+                payload = {
+                    "ok": True,
+                    "dry_run": True,
+                    "current_version": migrator.current_version(),
+                    "pending": [f"{m.version:04d}_{m.name}" for m in pending],
+                }
+            else:
+                applied = migrator.migrate(args.target)
+                payload = {
+                    "ok": True,
+                    "dry_run": False,
+                    "applied": [f"{m.version:04d}_{m.name}" for m in applied],
+                    "current_version": migrator.current_version(),
+                }
+        except MigrationError as exc:
+            _emit({"ok": False, "error": str(exc)}, as_json=args.as_json)
+            return 1
+        _emit(payload, as_json=args.as_json)
+        return 0
 
     if args.command == "stats":
         wal_file = Path(f"{db_file}-wal")
