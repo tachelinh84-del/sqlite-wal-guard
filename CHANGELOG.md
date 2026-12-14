@@ -5,6 +5,14 @@ All notable changes to `sqlite-wal-guard` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-14
+
+### Added
+- `QueryObserver` (`sqlite_wal_guard.metrics`): thread-safe statement timing with a slow-statement log (`slow_threshold_s`, optional `max_slow_entries`), skipping internal PRAGMA/BEGIN/COMMIT statements unless `include_control_statements=True`.
+- `LockMetrics`: counts `BEGIN IMMEDIATE` write-lock acquisitions, contended acquisitions, and total/average/max lock wait time.
+- `WalDatabase(..., observer=..., lock_metrics=...)` and the same keyword arguments on `AsyncWalDatabase`. Both are optional; existing code is unaffected.
+- `sqlite-wal-guard benchmark <db> [--writers N] [--ops N] [--slow-ms MS] [--json]`: runs real concurrent write transactions in a temporary table (dropped afterwards) and reports throughput, p50/p95/max latency, lock contention, and slow statements.
+
 ## [0.3.0] - 2026-12-13
 
 ### Added
