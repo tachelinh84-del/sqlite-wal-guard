@@ -4,15 +4,15 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "sqlite-wal-guard"
-version = "0.3.0"
-description = "Zero-dependency concurrent SQLite WAL connection manager, asyncio adapter, transactional schema migrations, online snapshot backup, and CLI diagnostics for Python."
+version = "0.4.0"
+description = "Zero-dependency concurrent SQLite WAL connection manager, asyncio adapter, transactional schema migrations, query and lock-contention metrics, online snapshot backup, and CLI diagnostics for Python."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"
 authors = [
   { name = "Ta Che Linh" }
 ]
-keywords = ["sqlite", "sqlite3", "wal", "asyncio", "concurrency", "backup", "cli", "migrations"]
+keywords = ["sqlite", "sqlite3", "wal", "asyncio", "concurrency", "backup", "cli", "migrations", "metrics", "benchmark"]
 classifiers = [
   "Development Status :: 4 - Beta",
   "Intended Audience :: Developers",
