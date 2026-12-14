@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import AsyncIterator, Callable, Optional, Sequence, TypeVar
 
 from .core import IntegrityReport, PathLike, WalConfig, WalDatabase
+from .metrics import LockMetrics, QueryObserver
 
 T = TypeVar("T")
 
@@ -28,10 +29,14 @@ class AsyncWalDatabase:
         config: Optional[WalConfig] = None,
         *,
         max_workers: int = 4,
+        observer: Optional[QueryObserver] = None,
+        lock_metrics: Optional[LockMetrics] = None,
     ) -> None:
         if max_workers < 1:
             raise ValueError("max_workers must be >= 1")
-        self._sync_db = WalDatabase(db_path, config=config)
+        self._sync_db = WalDatabase(
+            db_path, config=config, observer=observer, lock_metrics=lock_metrics
+        )
         self._max_workers = max_workers
         self._executor = ThreadPoolExecutor(
             max_workers=max_workers,
@@ -46,6 +51,14 @@ class AsyncWalDatabase:
     @property
     def config(self) -> WalConfig:
         return self._sync_db.config
+
+    @property
+    def observer(self) -> Optional[QueryObserver]:
+        return self._sync_db.observer
+
+    @property
+    def lock_metrics(self) -> Optional[LockMetrics]:
+        return self._sync_db.lock_metrics
 
     async def _run(self, fn: Callable[..., T], *args, **kwargs) -> T:
         if self._closed:
