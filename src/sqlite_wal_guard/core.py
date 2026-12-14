@@ -11,6 +11,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator, Optional, Sequence, TypeVar, Union
 
+from .metrics import LockMetrics, ObservedConnection, QueryObserver
+
 T = TypeVar("T")
 PathLike = Union[str, Path]
 
@@ -95,14 +97,24 @@ class WalDatabase:
     """Manages SQLite connections with production WAL pragmas, immediate write transactions,
     online snapshot backups, and integrity audits."""
 
-    def __init__(self, db_path: PathLike, config: Optional[WalConfig] = None) -> None:
+    def __init__(
+        self,
+        db_path: PathLike,
+        config: Optional[WalConfig] = None,
+        *,
+        observer: Optional[QueryObserver] = None,
+        lock_metrics: Optional[LockMetrics] = None,
+    ) -> None:
         self.db_path = Path(db_path)
         self.config = config or WalConfig()
         self.config.validate()
+        self.observer = observer
+        self.lock_metrics = lock_metrics
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
     def connect(self, *, readonly: bool = False) -> sqlite3.Connection:
         """Open a new sqlite3.Connection configured with WAL pragmas and Row factory."""
+        factory = ObservedConnection if self.observer is not None else sqlite3.Connection
         if readonly:
             uri = f"{self.db_path.resolve().as_uri()}?mode=ro"
             conn = sqlite3.connect(
@@ -110,13 +122,17 @@ class WalDatabase:
                 uri=True,
                 timeout=self.config.busy_timeout_ms / 1000.0,
                 isolation_level=None,
+                factory=factory,
             )
         else:
             conn = sqlite3.connect(
                 str(self.db_path),
                 timeout=self.config.busy_timeout_ms / 1000.0,
                 isolation_level=None,
+                factory=factory,
             )
+        if isinstance(conn, ObservedConnection):
+            conn.swg_observer = self.observer
         conn.row_factory = sqlite3.Row
         try:
             self._apply_pragmas(conn, readonly=readonly)
@@ -176,7 +192,10 @@ class WalDatabase:
         mid-transaction SQLITE_BUSY upgrades."""
         conn = self.connect(readonly=False)
         try:
+            start = time.perf_counter()
             self._begin_immediate(conn)
+            if self.lock_metrics is not None:
+                self.lock_metrics.record(time.perf_counter() - start)
             try:
                 yield conn
                 conn.execute("COMMIT;")
