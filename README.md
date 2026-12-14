@@ -107,6 +107,25 @@ print([m.name for m in applied], migrator.current_version())
 
 Or keep migrations as files (`migrations/0001_create_users.sql`, `migrations/0002_add_display_name.sql`) and load them with `SchemaMigrator.from_directory(db, "migrations")`.
 
+## Query and Lock Metrics (`QueryObserver`, `LockMetrics`)
+
+Attach optional observers to see which statements are slow and how long writers wait for the write lock. Both are thread-safe and work with `AsyncWalDatabase` too.
+
+```python
+from sqlite_wal_guard import LockMetrics, QueryObserver, WalDatabase
+
+observer = QueryObserver(slow_threshold_s=0.05)
+locks = LockMetrics()
+db = WalDatabase("state/app.sqlite3", observer=observer, lock_metrics=locks)
+
+# ... run your workload ...
+
+print(observer.snapshot())   # queries, avg/max time, slow statement count
+for q in observer.slow_queries:
+    print(f"{q.duration_s * 1000:.1f} ms  {q.sql}")
+print(locks.snapshot())      # acquisitions, contended, avg/max wait
+```
+
 ## CLI Diagnostics (`sqlite-wal-guard`)
 
 Inspect WAL file growth, verify B-tree and foreign-key integrity, trigger checkpoints, or capture online backups from cron jobs and healthcheck scripts:
@@ -127,6 +146,9 @@ sqlite-wal-guard backup state/worker.sqlite3 backups/nightly.sqlite3 --json
 # Preview, then apply NNNN_name.sql migrations (creates the database if missing)
 sqlite-wal-guard migrate state/worker.sqlite3 migrations/ --dry-run --json
 sqlite-wal-guard migrate state/worker.sqlite3 migrations/ --json
+
+# Measure write throughput, latency, and lock contention with 8 concurrent writers
+sqlite-wal-guard benchmark state/bench.sqlite3 --writers 8 --ops 500 --json
 ```
 
 ## Running Tests
