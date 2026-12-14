@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import threading
+import time
 from pathlib import Path
 from typing import Optional, Sequence
 
 from .core import WalDatabase
+from .metrics import LockMetrics, QueryObserver
 from .migrations import MigrationError, SchemaMigrator
 
 
@@ -25,6 +29,90 @@ def _emit(payload: dict[str, object], *, as_json: bool) -> None:
     else:
         for key, value in payload.items():
             print(f"{key}: {value}")
+
+
+def _percentile(sorted_values: list[float], pct: float) -> float:
+    if not sorted_values:
+        return 0.0
+    idx = min(len(sorted_values) - 1, max(0, int(round(pct / 100.0 * (len(sorted_values) - 1)))))
+    return sorted_values[idx]
+
+
+def run_benchmark(
+    db_path: Path, *, writers: int, ops: int, slow_threshold_s: float
+) -> dict[str, object]:
+    """Run real concurrent write transactions against ``db_path`` and report metrics.
+
+    Uses a temporary table that is dropped afterwards, so existing data is untouched.
+    """
+    if writers < 1 or ops < 1:
+        raise ValueError("writers and ops must be >= 1")
+    observer = QueryObserver(slow_threshold_s=slow_threshold_s)
+    lock_metrics = LockMetrics()
+    db = WalDatabase(db_path, observer=observer, lock_metrics=lock_metrics)
+    table = f"_swg_benchmark_{os.getpid()}_{int(time.time() * 1000)}"
+    with db.write() as conn:
+        conn.execute(
+            f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, writer INTEGER NOT NULL, payload TEXT NOT NULL);"
+        )
+    observer.reset()
+    lock_metrics.reset()
+
+    latencies: list[float] = []
+    lat_lock = threading.Lock()
+    errors: list[str] = []
+
+    def worker(writer_id: int) -> None:
+        local: list[float] = []
+        try:
+            for i in range(ops):
+                t0 = time.perf_counter()
+                with db.write() as conn:
+                    conn.execute(
+                        f"INSERT INTO {table} (writer, payload) VALUES (?, ?);",
+                        (writer_id, f"w{writer_id}-op{i}"),
+                    )
+                local.append(time.perf_counter() - t0)
+        except Exception as exc:  # noqa: BLE001 - reported in payload
+            errors.append(f"writer {writer_id}: {exc}")
+        with lat_lock:
+            latencies.extend(local)
+
+    try:
+        started = time.perf_counter()
+        threads = [threading.Thread(target=worker, args=(w,)) for w in range(writers)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        elapsed = time.perf_counter() - started
+        lock_snap = lock_metrics.snapshot()
+        query_snap = observer.snapshot()
+        with db.read() as conn:
+            rows = int(conn.execute(f"SELECT COUNT(*) FROM {table};").fetchone()[0])
+    finally:
+        with db.write() as conn:
+            conn.execute(f"DROP TABLE IF EXISTS {table};")
+
+    latencies.sort()
+    total = writers * ops
+    return {
+        "ok": not errors and rows == total,
+        "writers": writers,
+        "ops_per_writer": ops,
+        "total_ops": total,
+        "rows_written": rows,
+        "errors": errors,
+        "elapsed_s": round(elapsed, 4),
+        "ops_per_s": round(rows / elapsed, 1) if elapsed > 0 else 0.0,
+        "latency_ms": {
+            "p50": round(_percentile(latencies, 50) * 1000, 3),
+            "p95": round(_percentile(latencies, 95) * 1000, 3),
+            "max": round((latencies[-1] if latencies else 0.0) * 1000, 3),
+        },
+        "lock": lock_snap,
+        "queries": query_snap,
+    }
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -70,6 +158,18 @@ def build_parser() -> argparse.ArgumentParser:
     p_migrate.add_argument("--dry-run", action="store_true", help="List pending migrations without applying them.")
     p_migrate.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
 
+    p_bench = sub.add_parser(
+        "benchmark",
+        help="Run concurrent write transactions and report throughput, latency, and lock contention.",
+    )
+    p_bench.add_argument("db_path", help="Path to the SQLite database file (created if missing).")
+    p_bench.add_argument("--writers", type=int, default=4, help="Concurrent writer threads (default: 4).")
+    p_bench.add_argument("--ops", type=int, default=200, help="Write transactions per writer (default: 200).")
+    p_bench.add_argument(
+        "--slow-ms", type=float, default=50.0, help="Slow statement threshold in milliseconds (default: 50)."
+    )
+    p_bench.add_argument("--json", action="store_true", dest="as_json", help="Emit JSON output.")
+
     return parser
 
 
@@ -78,10 +178,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     args = parser.parse_args(argv)
     db_file = Path(args.db_path)
 
-    if args.command != "migrate" and not db_file.exists():
+    if args.command not in ("migrate", "benchmark") and not db_file.exists():
         err = {"ok": False, "error": f"Database file not found: {db_file}"}
         _emit(err, as_json=getattr(args, "as_json", False))
         return 2
+
+    if args.command == "benchmark":
+        try:
+            payload = run_benchmark(
+                db_file, writers=args.writers, ops=args.ops, slow_threshold_s=args.slow_ms / 1000.0
+            )
+        except ValueError as exc:
+            _emit({"ok": False, "error": str(exc)}, as_json=args.as_json)
+            return 2
+        _emit(payload, as_json=args.as_json)
+        return 0 if payload["ok"] else 1
 
     db = WalDatabase(db_file)
 
